@@ -196,9 +196,13 @@ export async function nutritionWriteAllowed(ask: boolean): Promise<boolean> {
 
 export type FoodToWrite = { id: string; ts: number; data: unknown };
 
-/** Upserts foods logged in Pulse, keyed by the entry's id, so an edit or a retry replaces the record. */
-export async function saveFoods(foods: FoodToWrite[], version: number = Date.now()): Promise<void> {
-  if (foods.length === 0 || !(await nutritionWriteAllowed(true))) return;
+/**
+ * Upserts foods logged in Pulse, keyed by the entry's id, so an edit or a retry replaces the record. False when nothing
+ * could be written because the permission is off; true otherwise (an empty list included).
+ */
+export async function saveFoods(foods: FoodToWrite[], version: number = Date.now()): Promise<boolean> {
+  if (foods.length === 0) return true;
+  if (!(await nutritionWriteAllowed(true))) return false;
   const grams = (v: unknown) => (typeof v === "number" ? { value: v, unit: "grams" as const } : undefined);
   await insertRecords(foods.map((f) => {
     const d = (f.data ?? {}) as Record<string, unknown>;
@@ -216,6 +220,7 @@ export async function saveFoods(foods: FoodToWrite[], version: number = Date.now
       metadata: { clientRecordId: f.id, clientRecordVersion: version },
     };
   }));
+  return true;
 }
 
 /** Removes the record written for a deleted Pulse entry. A no-op without the permission or for an id never written. */

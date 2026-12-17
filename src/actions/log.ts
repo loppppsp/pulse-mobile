@@ -27,6 +27,7 @@ import {
 } from "@/queries/log";
 import type { FoodData, FoodVia } from "@/queries/food";
 import type { ActionCtx, ActionResult } from "./journal";
+import type { FoodToWrite } from "@/health/connect";
 
 /** One food: its name (blank: the meal's), portion, calories and grams; a nutrient not given is null (unknown). */
 export type FoodItemInput = { name: string; portion?: string; kcal: number; protein: number | null; carbs: number | null; fat: number | null; fiber?: number | null };
@@ -43,16 +44,39 @@ export type LogInput =
 
 const fail = (error: string) => ({ ok: false as const, error });
 
+let connectModule: Promise<typeof import("@/health/connect")> | null = null;
+/** The Health Connect module, loaded on first use (once, however many logs ask at the same time). */
+const healthConnect = () => (connectModule ??= import("@/health/connect"));
+
+/** Whether this app session has sent every Pulse food of the last year to Health Connect (see `mirrorFoods`). */
+let foodsCaughtUp = false;
+/** Forgets the catch-up, as a new app session would. For tests. */
+export function resetFoodMirror(): void {
+  foodsCaughtUp = false;
+}
+
 /**
- * Copies the foods logged in Pulse to Health Connect, in the background. All of the last year's go each time, as
- * upserts, so foods logged before this feature or while the permission was off catch up. A failure never fails the log.
+ * Copies foods logged in Pulse to Health Connect, in the background, as upserts keyed by the entry id. The first food
+ * logged or edited in an app session sends all of the last year's, so foods logged before this feature or while the
+ * permission was off catch up; after that only the foods just logged or edited go. When a write finds the permission
+ * off, the next one catches up again. A failure never fails the log.
  */
-function mirrorFoods(c: ActionCtx): void {
+function mirrorFoods(c: ActionCtx, changed: FoodToWrite[]): void {
+  // Read and set before the first await, so two quick logs don't both catch up.
+  const catchUp = !foodsCaughtUp;
+  foodsCaughtUp = true;
   void (async () => {
-    const { saveFoods } = await import("@/health/connect");
+    const { saveFoods } = await healthConnect();
+    if (!catchUp) {
+      if (!(await saveFoods(changed))) foodsCaughtUp = false;
+      return;
+    }
     const rows = await c.store.loggedEntries(nowOf(c) - 366 * 86_400, 5000);
-    await saveFoods(rows.filter((r) => r.type === "nutrition-log" && r.source === "pulse"));
-  })().catch((e) => console.warn("food → Health Connect failed", e));
+    if (!(await saveFoods(rows.filter((r) => r.type === "nutrition-log" && r.source === "pulse")))) foodsCaughtUp = false;
+  })().catch((e) => {
+    foodsCaughtUp = false;
+    console.warn("food → Health Connect failed", e);
+  });
 }
 const nowOf = (c: ActionCtx) => (c.nowS ? c.nowS() : Math.floor(Date.now() / 1000));
 
@@ -166,8 +190,8 @@ export async function logFoods(c: ActionCtx, input: { meal: Meal; via: FoodVia; 
   const when = momentOf(c, input.at);
   if (!when.ok) return when;
   const entries: NewEntry[] = input.items.map((item) => ({ type: "nutrition-log", ts: when.ts, data: foodData(item, input.meal, input.via) }));
-  await saveEntries(c.store, entries, { tz: c.timeZone, now: nowOf(c) });
-  mirrorFoods(c);
+  const saved = await saveEntries(c.store, entries, { tz: c.timeZone, now: nowOf(c) });
+  mirrorFoods(c, saved.rows);
   return { ok: true, data: { count: entries.length } };
 }
 
@@ -188,8 +212,9 @@ export async function updateFoodEntry(c: ActionCtx, input: { id: string; ts: num
   const via = before && typeof before.via === "string" && VIA_KEYS.has(before.via) ? before.via : undefined;
   const data = foodData(input.item, input.meal, via);
   if (before?.separate === true) data.separate = true;
-  await c.store.addLoggedEntries([{ ...row, ts: when.ts, day: localDay(when.ts, c.timeZone), data }]);
-  mirrorFoods(c);
+  const edited = { ...row, ts: when.ts, day: localDay(when.ts, c.timeZone), data };
+  await c.store.addLoggedEntries([edited]);
+  mirrorFoods(c, [edited]);
   return { ok: true, data: undefined };
 }
 
@@ -258,8 +283,8 @@ export async function logEntry(c: ActionCtx, input: LogInput): Promise<ActionRes
       entries = [{ type: "ovulation-test", ts, data: { result: v.result } }];
       break;
   }
-  await saveEntries(c.store, entries, { tz, now });
-  if (v.kind === "food") mirrorFoods(c);
+  const saved = await saveEntries(c.store, entries, { tz, now });
+  if (v.kind === "food") mirrorFoods(c, saved.rows);
   return { ok: true, data: undefined };
 }
 

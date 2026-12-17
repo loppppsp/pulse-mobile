@@ -218,10 +218,10 @@ export function newId(): string {
 }
 
 /** Stores each entry, in order, with its local day (the web's saveEntries with no writer, as in demo mode). */
-export async function saveEntries(store: Store, entries: NewEntry[], o: { tz: string; now: number }): Promise<{ ok: true }> {
+export async function saveEntries(store: Store, entries: NewEntry[], o: { tz: string; now: number }): Promise<{ ok: true; rows: LoggedEntryRow[] }> {
   const rows: LoggedEntryRow[] = entries.map((e) => ({ id: newId(), type: e.type, ts: e.ts, day: localDay(e.ts, o.tz), data: e.data, createdAt: o.now, source: "pulse" }));
   await store.addLoggedEntries(rows);
-  return { ok: true };
+  return { ok: true, rows };
 }
 
 /** Deletes an entry. Unknown ids count as deleted. */

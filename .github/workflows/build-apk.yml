@@ -48,6 +48,13 @@ jobs:
       - run: npx expo prebuild --platform android --no-install
         env:
           CI: 1
+      # Each build gets a higher versionCode (the run number), so Android takes the new APK as an update of the last one.
+      # versionName stays as app.json has it: the in-app update check compares that.
+      - name: version code
+        working-directory: android
+        run: |
+          sed -i -E "s/^(\s*)versionCode [0-9]+/\1versionCode ${GITHUB_RUN_NUMBER}/" app/build.gradle
+          grep -n "versionCode" app/build.gradle
       # The template's 2 GB heap and 512 MB metaspace run out in R8 (minify) for an app this size; the runner has 16 GB.
       - name: more gradle memory
         working-directory: android
@@ -65,6 +72,16 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/out"
           cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/pulse-mod.apk"
+      # Android installs an update only when it is signed with the same key as the app on the phone. The template's
+      # debug keystore is the same in every build; stop here if that ever changes, rather than publish an APK that would
+      # need an uninstall (and lose the phone's data) to install.
+      - name: check signing key
+        env:
+          EXPECTED: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c
+        run: |
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$apksigner" verify --print-certs "$RUNNER_TEMP/out/pulse-mod.apk" | tee "$RUNNER_TEMP/certs.txt"
+          grep -qi "SHA-256 digest: $EXPECTED" "$RUNNER_TEMP/certs.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: pulse-mod-apk

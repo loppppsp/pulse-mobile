@@ -25,7 +25,7 @@ const ctxOf = (sex: Profile["sex"]): QueryCtx => ({
 
 describe("saveEntries / deleteEntry", () => {
   it("stores entries locally with their local day, and deletes them", async () => {
-    expect(await saveEntries(store, [{ type: "moods", ts: T, data: { moods: ["CALM"], valence: "PLEASANT" } }], { tz: TZ, now: T })).toEqual({ ok: true });
+    expect(await saveEntries(store, [{ type: "moods", ts: T, data: { moods: ["CALM"], valence: "PLEASANT" } }], { tz: TZ, now: T })).toMatchObject({ ok: true, rows: [{ type: "moods", source: "pulse" }] });
     const [row] = await store.loggedEntries(0);
     expect(row).toMatchObject({ type: "moods", ts: T, day: "2026-10-02", data: { moods: ["CALM"], valence: "PLEASANT" }, createdAt: T });
     expect(row.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
