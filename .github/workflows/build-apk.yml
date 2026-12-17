@@ -38,6 +38,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The ubuntu image ships the Android SDK at this path; keep ANDROID_HOME set even if the image stops exporting it.
       - run: echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+      # Gradle's own download of the NDK can come out corrupt on the runner, so install the NDK the build asks for first.
+      - name: install ndk
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" --install "ndk;27.1.12297006" > /dev/null
+          ls "$ANDROID_HOME/ndk"
       - run: npx expo prebuild --platform android --no-install
         env:
           CI: 1
