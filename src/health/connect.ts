@@ -19,6 +19,7 @@ import {
   type RecordType,
 } from "react-native-health-connect";
 import { PermissionsAndroid, Platform } from "react-native";
+import { PULSE_PACKAGE } from "./exerciseDedup";
 
 /** Record types Pulse reads, in the order the permission sheet lists them. */
 export const READ_TYPES = [
@@ -173,6 +174,56 @@ export async function deleteExercise(id: string): Promise<void> {
   await deleteRecordsByUuids("ExerciseSession", [id], []);
 }
 
+const writeNutrition = { accessType: "write", recordType: "Nutrition" } as const satisfies Permission;
+/** Health Connect's MealType constants. */
+const MEAL_TYPE: Record<string, number> = { BREAKFAST: 1, LUNCH: 2, DINNER: 3, SNACK: 4 };
+let askedNutrition = false;
+
+/** Whether Pulse may write food. With `ask`, shows the permission sheet, once per app session. */
+export async function nutritionWriteAllowed(ask: boolean): Promise<boolean> {
+  try {
+    if (!(await ensureInitialized())) return false;
+    const has = async () => (await getGrantedPermissions()).some((p) => p.accessType === "write" && p.recordType === "Nutrition");
+    if (await has()) return true;
+    if (!ask || askedNutrition) return false;
+    askedNutrition = true;
+    await requestPermission([writeNutrition]);
+    return await has();
+  } catch {
+    return false;
+  }
+}
+
+export type FoodToWrite = { id: string; ts: number; data: unknown };
+
+/** Upserts foods logged in Pulse, keyed by the entry's id, so an edit or a retry replaces the record. */
+export async function saveFoods(foods: FoodToWrite[], version: number = Date.now()): Promise<void> {
+  if (foods.length === 0 || !(await nutritionWriteAllowed(true))) return;
+  const grams = (v: unknown) => (typeof v === "number" ? { value: v, unit: "grams" as const } : undefined);
+  await insertRecords(foods.map((f) => {
+    const d = (f.data ?? {}) as Record<string, unknown>;
+    return {
+      recordType: "Nutrition" as const,
+      startTime: new Date(f.ts * 1000 - 60_000).toISOString(),
+      endTime: new Date(f.ts * 1000).toISOString(),
+      name: typeof d.name === "string" && d.name ? d.name : undefined,
+      mealType: MEAL_TYPE[String(d.meal)] ?? 0,
+      energy: { value: typeof d.kcal === "number" ? d.kcal : 0, unit: "kilocalories" as const },
+      protein: grams(d.protein),
+      totalCarbohydrate: grams(d.carbs),
+      totalFat: grams(d.fat),
+      dietaryFiber: grams(d.fiber),
+      metadata: { clientRecordId: f.id, clientRecordVersion: version },
+    };
+  }));
+}
+
+/** Removes the record written for a deleted Pulse entry. A no-op without the permission or for an id never written. */
+export async function deleteFood(id: string): Promise<void> {
+  if (!(await nutritionWriteAllowed(false))) return;
+  await deleteRecordsByUuids("Nutrition", [], [id]);
+}
+
 export type Range = { start: Date; end: Date };
 
 /**
@@ -227,7 +278,10 @@ export async function hasRecords(type: ReadType, range: Range): Promise<boolean>
  */
 export async function readAll<T extends ReadType>(type: T, range: Range, opts: ReadOptions = {}): Promise<RecordResult<T>[]> {
   try {
-    return await readPages(type, range);
+    const records = await readPages(type, range);
+    // Food Pulse wrote is already counted from its own database: reading it back would count it twice.
+    if (type !== "Nutrition") return records;
+    return records.filter((r) => (r as { metadata?: { dataOrigin?: string } }).metadata?.dataOrigin !== PULSE_PACKAGE);
   } catch (e) {
     if (errorCode(e) !== MALFORMED_RECORD) throw e;
     const [start, end] = [range.start.getTime(), range.end.getTime()];

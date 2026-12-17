@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Pulse",
+    "name": "Pulse Mod",
     "slug": "pulse",
     "platforms": [
       "android"
@@ -17,7 +17,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "in.portlabs.pulse",
+      "package": "in.portlabs.pulse.mod",
       "permissions": [
         "android.permission.health.READ_STEPS",
         "android.permission.health.READ_DISTANCE",
@@ -41,6 +41,7 @@
         "android.permission.health.READ_ELEVATION_GAINED",
         "android.permission.health.READ_HYDRATION",
         "android.permission.health.READ_NUTRITION",
+        "android.permission.health.WRITE_NUTRITION",
         "android.permission.health.READ_BLOOD_GLUCOSE",
         "android.permission.health.READ_BLOOD_PRESSURE",
         "android.permission.health.READ_BODY_TEMPERATURE",

@@ -68,7 +68,7 @@ const sameSport = (a: number, b: number) => {
 };
 
 /** Pulse's application id (`android.package` in app.json): the data origin of a workout recorded in Pulse (saveExercise). */
-export const PULSE_PACKAGE = "in.portlabs.pulse";
+export const PULSE_PACKAGE = "in.portlabs.pulse.mod";
 const isPulse = (r: ExerciseRecord) => r.metadata?.dataOrigin === PULSE_PACKAGE;
 
 /** App plus device, the same source key the steps importer uses: a band and a phone from one app are different sources. */

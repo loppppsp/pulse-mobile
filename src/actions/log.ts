@@ -42,6 +42,18 @@ export type LogInput =
   | { kind: "ovulation"; result: OvulationResult; at?: string };
 
 const fail = (error: string) => ({ ok: false as const, error });
+
+/**
+ * Copies the foods logged in Pulse to Health Connect, in the background. All of the last year's go each time, as
+ * upserts, so foods logged before this feature or while the permission was off catch up. A failure never fails the log.
+ */
+function mirrorFoods(c: ActionCtx): void {
+  void (async () => {
+    const { saveFoods } = await import("@/health/connect");
+    const rows = await c.store.loggedEntries(nowOf(c) - 366 * 86_400, 5000);
+    await saveFoods(rows.filter((r) => r.type === "nutrition-log" && r.source === "pulse"));
+  })().catch((e) => console.warn("food → Health Connect failed", e));
+}
 const nowOf = (c: ActionCtx) => (c.nowS ? c.nowS() : Math.floor(Date.now() / 1000));
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -155,6 +167,7 @@ export async function logFoods(c: ActionCtx, input: { meal: Meal; via: FoodVia; 
   if (!when.ok) return when;
   const entries: NewEntry[] = input.items.map((item) => ({ type: "nutrition-log", ts: when.ts, data: foodData(item, input.meal, input.via) }));
   await saveEntries(c.store, entries, { tz: c.timeZone, now: nowOf(c) });
+  mirrorFoods(c);
   return { ok: true, data: { count: entries.length } };
 }
 
@@ -176,6 +189,7 @@ export async function updateFoodEntry(c: ActionCtx, input: { id: string; ts: num
   const data = foodData(input.item, input.meal, via);
   if (before?.separate === true) data.separate = true;
   await c.store.addLoggedEntries([{ ...row, ts: when.ts, day: localDay(when.ts, c.timeZone), data }]);
+  mirrorFoods(c);
   return { ok: true, data: undefined };
 }
 
@@ -245,6 +259,7 @@ export async function logEntry(c: ActionCtx, input: LogInput): Promise<ActionRes
       break;
   }
   await saveEntries(c.store, entries, { tz, now });
+  if (v.kind === "food") mirrorFoods(c);
   return { ok: true, data: undefined };
 }
 
@@ -252,5 +267,6 @@ export async function logEntry(c: ActionCtx, input: LogInput): Promise<ActionRes
 export async function deleteLogEntry(c: ActionCtx, input: { id: string }): Promise<ActionResult> {
   if (typeof input.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.id)) return fail(i18n.t("errors:log.invalidId"));
   await deleteEntry(c.store, input.id);
+  void import("@/health/connect").then((m) => m.deleteFood(input.id)).catch((e) => console.warn("food delete → Health Connect failed", e));
   return { ok: true, data: undefined };
 }
